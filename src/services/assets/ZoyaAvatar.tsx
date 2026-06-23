@@ -37,18 +37,69 @@ const AnimatedWeep = ({ delay = 0, left = "50%" }) => (
   </motion.div>
 );
 
+const RandomBlink = () => {
+  const [isBlinking, setIsBlinking] = useState(false);
+
+  useEffect(() => {
+    let timeoutId: NodeJS.Timeout;
+    
+    const triggerBlink = () => {
+      setIsBlinking(true);
+      
+      // Blink duration between 100ms and 150ms
+      setTimeout(() => {
+        setIsBlinking(false);
+      }, 100 + Math.random() * 50);
+
+      // Next blink between 2s and 6s
+      const nextBlink = 2000 + Math.random() * 4000;
+      timeoutId = setTimeout(triggerBlink, nextBlink);
+    };
+
+    timeoutId = setTimeout(triggerBlink, 2000);
+    return () => clearTimeout(timeoutId);
+  }, []);
+
+  return (
+    <AnimatePresence>
+      {isBlinking && (
+        <motion.div
+          key="blink"
+          initial={{ scaleY: 1, opacity: 0 }}
+          animate={{ scaleY: 0, opacity: 0.4 }}
+          exit={{ scaleY: 1, opacity: 0 }}
+          transition={{ duration: 0.05 }}
+          className="absolute inset-0 bg-black/80 z-30 pointer-events-none origin-center mix-blend-overlay"
+        />
+      )}
+    </AnimatePresence>
+  );
+};
+
 interface ZoyaAvatarProps {
   state: "idle" | "listening" | "processing" | "speaking";
   mood: "happy" | "sad" | "angry" | "serious" | "blushing";
+  playWelcome?: boolean;
 }
 
-export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
+export default function ZoyaAvatar({ state, mood, playWelcome }: ZoyaAvatarProps) {
   const [renderList, setRenderList] = useState<{ id: number; src: string }[]>([
     { id: 1, src: "/videos/01_listening_mode_202606210953.mp4" }
   ]);
   const [activeId, setActiveId] = useState<number>(1);
   const nextIdRef = useRef(2);
   const currentSrcRef = useRef("/videos/01_listening_mode_202606210953.mp4");
+
+  const [showWelcomeAnim, setShowWelcomeAnim] = useState(false);
+  const hasTriggeredWelcome = useRef(false);
+
+  useEffect(() => {
+    if (playWelcome && !hasTriggeredWelcome.current) {
+      hasTriggeredWelcome.current = true;
+      setShowWelcomeAnim(true);
+      setTimeout(() => setShowWelcomeAnim(false), 2500); // Hide after an animation duration
+    }
+  }, [playWelcome]);
 
   useEffect(() => {
     let newVideos: string[] = [];
@@ -58,28 +109,11 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
         "/videos/01_talking_mode_202606210918.mp4",
         "/videos/02_talking_mode_202606210918.mp4"
       ];
-    } else if (state === "listening" || state === "processing") {
+    } else {
       newVideos = [
         "/videos/01_listening_mode_202606210953.mp4",
         "/videos/02_listening_mode_202606210915.mp4"
       ];
-    } else {
-      // idle & moods
-      if (mood === "happy") {
-        newVideos = ["/videos/01_happy_laughing_mode_202606210934.mp4"];
-      } else if (mood === "angry") {
-        newVideos = ["/videos/01_angry_mode_202606210939.mp4"];
-      } else if (mood === "blushing") {
-        newVideos = [
-          "/videos/01_shy_mode_202606210932.mp4",
-          "/videos/02_shy_mode_202606210931.mp4"
-        ];
-      } else {
-        newVideos = [
-          "/videos/01_shy_mode_202606210932.mp4",
-          "/videos/02_shy_mode_202606210931.mp4"
-        ];
-      }
     }
 
     if (newVideos.includes(currentSrcRef.current)) {
@@ -125,8 +159,28 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
         }`}
       >
         <AnimatePresence>
+          {showWelcomeAnim && (
+            <motion.div
+              key="welcome-anim"
+              initial={{ scale: 0.8, opacity: 0, filter: "brightness(2)" }}
+              animate={{ scale: 1, opacity: 1, filter: "brightness(1.2)" }}
+              exit={{ scale: 1.1, opacity: 0, filter: "brightness(0.5) blur(10px)" }}
+              transition={{ duration: 1, ease: "easeOut" }}
+              className="absolute inset-0 flex items-center justify-center z-50 pointer-events-none"
+            >
+              <div className="px-5 py-2 rounded-xl bg-pink-500/10 backdrop-blur-md border border-pink-500/50 shadow-[0_0_40px_rgba(236,72,153,0.4)]">
+                <p className="text-pink-100 font-mono tracking-[0.25em] text-sm md:text-base font-bold uppercase drop-shadow-[0_0_10px_rgba(236,72,153,0.8)]">
+                  System Online
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {mood === "angry" && (
             <motion.div
+              key="mood-angry"
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.5 }}
               exit={{ opacity: 0 }}
@@ -135,6 +189,7 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
           )}
           {mood === "sad" && (
             <motion.div
+              key="mood-sad"
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.6 }}
               exit={{ opacity: 0 }}
@@ -143,6 +198,7 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
           )}
           {mood === "serious" && (
             <motion.div
+              key="mood-serious"
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.5 }}
               exit={{ opacity: 0 }}
@@ -151,6 +207,7 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
           )}
           {state === "listening" && (
             <motion.div
+              key="state-listening"
               initial={{ opacity: 0 }}
               animate={{ opacity: [0, 0.2, 0] }}
               transition={{ duration: 2, repeat: Infinity }}
@@ -159,6 +216,7 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
           )}
           {state === "speaking" && (
             <motion.div
+              key="state-speaking"
               initial={{ opacity: 0 }}
               animate={{ opacity: [0, 0.15, 0] }}
               transition={{ duration: 1.5, repeat: Infinity }}
@@ -184,6 +242,7 @@ export default function ZoyaAvatar({ state, mood }: ZoyaAvatarProps) {
               style={{ objectPosition: "center 20%" }}
             />
           ))}
+          <RandomBlink />
         </div>
 
         {/* AMBIENT EXTRA MOOD PARTICLES OVERLAY */}

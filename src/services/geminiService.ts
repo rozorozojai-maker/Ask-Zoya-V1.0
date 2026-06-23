@@ -183,6 +183,64 @@ export function cleanTextForTTS(input: string): string {
   return cleaned;
 }
 
+export async function generateZoyaSuggestions(lastZoyaText: string): Promise<string[]> {
+  try {
+    const ai = getAiClient();
+    const response = await ai.models.generateContent({
+      model: "gemini-3.1-flash-lite-preview",
+      contents: [{
+        role: "user",
+        parts: [{ text: `The AI named Zoya just said: "${lastZoyaText}". Generate exactly 3 short, witty, casual (maybe slightly roasty or sarcastic) response options for the user to reply back to Zoya. Max 5 words each. Return as a JSON array of strings e.g. ["Option 1", "Option 2", "Option 3"]` }]
+      }],
+      config: {
+        responseMimeType: "application/json"
+      }
+    });
+
+    const text = response.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (text) {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed) && parsed.length >= 3) {
+        return parsed.slice(0, 3);
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to generate suggestions", err);
+  }
+  return ["Whatever, Zoya.", "You're funny.", "Are you done?"];
+}
+
+interface ChatMessage {
+  id: string;
+  sender: "user" | "zoya";
+  text: string;
+}
+
+export async function generateSessionSummary(messages: ChatMessage[]): Promise<string> {
+  if (!messages || messages.length === 0) return "Untitled Session";
+  
+  try {
+    const ai = getAiClient();
+    const chatText = messages.slice(0, 6).map(m => `${m.sender}: ${m.text}`).join("\n");
+    
+    const response = await ai.models.generateContent({
+      model: "gemini-3.1-flash-lite-preview",
+      contents: [{
+        role: "user",
+        parts: [{ text: `Generate a very short, one-line punchy title (max 4-5 words) summarizing this chat session. Do not include quotes in the reply.\n\nChat:\n${chatText}` }]
+      }]
+    });
+
+    const text = response.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (text) {
+      return text.replace(/["']/g, "").trim().substring(0, 40);
+    }
+  } catch (err) {
+    console.warn("Failed to generate session summary", err);
+  }
+  return "Untitled Session";
+}
+
 export async function getZoyaAudio(text: string, voiceName: string = "Kore"): Promise<string | null> {
   try {
     const cleanedText = cleanTextForTTS(text);

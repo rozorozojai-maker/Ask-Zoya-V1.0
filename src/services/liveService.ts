@@ -440,6 +440,10 @@ Length Constraint: Max 2-3 sentences per turn. Do not speak long, boring respons
     }
   }
 
+  stopAudioPlayback() {
+    this.stopPlayback();
+  }
+
   private stopPlayback() {
     if (this.playbackContext) {
       try {

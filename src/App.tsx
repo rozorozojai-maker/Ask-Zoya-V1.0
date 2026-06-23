@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Mic, MicOff, Loader2, Volume2, VolumeX, Keyboard, Send, Trash2, MessageSquare, Brain, History, Plus, Calendar, Sliders, Download, Eye, EyeOff } from "lucide-react";
-import { getZoyaResponse, getZoyaAudio, resetZoyaSession } from "./services/geminiService";
+import { Mic, MicOff, Loader2, Volume2, VolumeX, Keyboard, Send, Trash2, MessageSquare, Brain, History, Plus, Calendar, Sliders, Download, Eye, EyeOff, Menu, User, Bot } from "lucide-react";
+import { getZoyaResponse, getZoyaAudio, resetZoyaSession, generateZoyaSuggestions, generateSessionSummary } from "./services/geminiService";
 import { processCommand } from "./services/commandService";
 import { LiveSessionManager } from "./services/liveService";
 import ZoyaAvatar from "./services/assets/ZoyaAvatar";
@@ -23,6 +23,7 @@ interface ChatSession {
   title: string;
   timestamp: string;
   messages: ChatMessage[];
+  mode?: "chat" | "live";
 }
 
 declare global {
@@ -114,7 +115,7 @@ const analyzeMood = (text: string): ZoyaMood => {
     return "serious";
   }
   
-  return "happy";
+  return "serious";
 };
 
 // Parser to extract Zoya's dynamic JSON emotion prefix and the spoken text content
@@ -125,9 +126,9 @@ const parseZoyaResponse = (rawText: string): { mood: ZoyaMood; cleanText: string
     const rawMood = match[1].toLowerCase();
     let cleanText = match[3].trim();
     
-    let mood: ZoyaMood = "happy";
+    let mood: ZoyaMood = "serious";
     if (rawMood === "normal") {
-      mood = "happy";
+      mood = "serious";
     } else if (rawMood === "melancholic") {
       mood = "sad";
     } else if (rawMood === "sincere") {
@@ -152,10 +153,10 @@ const parseZoyaResponse = (rawText: string): { mood: ZoyaMood; cleanText: string
         const jsonContent = trimmed.substring(startIdx, endIdx + 1);
         const parsed = JSON.parse(jsonContent);
         if (parsed && typeof parsed === "object") {
-          const rawMood = (parsed.mood || "happy").toLowerCase();
-          let mood: ZoyaMood = "happy";
+          const rawMood = (parsed.mood || "serious").toLowerCase();
+          let mood: ZoyaMood = "serious";
           if (rawMood === "normal") {
-            mood = "happy";
+            mood = "serious";
           } else if (rawMood === "melancholic") {
             mood = "sad";
           } else if (rawMood === "sincere") {
@@ -180,7 +181,7 @@ const parseZoyaResponse = (rawText: string): { mood: ZoyaMood; cleanText: string
 
 export default function App() {
   const [appState, setAppState] = useState<AppState>("idle");
-  const [zoyaMood, setZoyaMood] = useState<ZoyaMood>("happy");
+  const [zoyaMood, setZoyaMood] = useState<ZoyaMood>("serious");
 
   // Multi-session memory archives
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
@@ -278,8 +279,7 @@ export default function App() {
             return s;
           });
         } else {
-          const titleText = messages[0]?.text || "New Conversation";
-          const formattedTitle = titleText.length > 30 ? titleText.slice(0, 30) + "..." : titleText;
+          const formattedTitle = "Untitled Session";
           const dateStr = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
           const timeStr = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
 
@@ -287,7 +287,8 @@ export default function App() {
             id: activeSessionId,
             title: formattedTitle,
             timestamp: `${timeStr} - ${dateStr}`,
-            messages
+            messages,
+            mode: viewMode
           };
           updated = [newSes, ...prev];
         }
@@ -296,9 +297,8 @@ export default function App() {
       });
     } else {
       // Spawn new session dynamically on first user/zoya message
-      const titleText = messages[0]?.text || "New Conversation";
-      const formattedTitle = titleText.length > 30 ? titleText.slice(0, 30) + "..." : titleText;
-      const newId = Date.now().toString();
+      const formattedTitle = "Untitled Session";
+      const newId = Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9);
       const dateStr = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" });
       const timeStr = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
 
@@ -306,7 +306,8 @@ export default function App() {
         id: newId,
         title: formattedTitle,
         timestamp: `${timeStr} - ${dateStr}`,
-        messages: messages
+        messages: messages,
+        mode: viewMode
       };
 
       setSessions((prev) => {
@@ -318,6 +319,27 @@ export default function App() {
       localStorage.setItem("zoya_active_session_id", newId);
     }
   }, [messages, activeSessionId]);
+
+  // Generate an AI summary for memory banks if the title is still "Untitled Session" and there's enough context
+  useEffect(() => {
+    if (messages.length >= 2 && activeSessionId) {
+      setSessions((prev) => {
+        const currentSession = prev.find(s => s.id === activeSessionId);
+        if (currentSession && currentSession.title === "Untitled Session") {
+          generateSessionSummary(messages).then(newTitle => {
+            if (newTitle && newTitle !== "Untitled Session") {
+              setSessions(innerPrev => {
+                const updated = innerPrev.map(s => s.id === activeSessionId ? { ...s, title: newTitle } : s);
+                localStorage.setItem("zoya_saved_sessions", JSON.stringify(updated));
+                return updated;
+              });
+            }
+          });
+        }
+        return prev;
+      });
+    }
+  }, [messages.length, activeSessionId]);
 
   const stopLiveSessionIfActive = () => {
     if (isSessionActive && liveSessionRef.current) {
@@ -413,9 +435,13 @@ export default function App() {
   const [textInput, setTextInput] = useState("");
   const [showPermissionModal, setShowPermissionModal] = useState(false);
   const [isSessionActive, setIsSessionActive] = useState(false);
+  const [suggestedReplies, setSuggestedReplies] = useState<string[]>([]);
 
   // Custom added toggles for mobile slide-ins:
   const [activeTab, setActiveTab] = useState<"visualizer" | "chat">("visualizer");
+
+  const [viewMode, setViewMode] = useState<"chat" | "live">("chat");
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   const liveSessionRef = useRef<LiveSessionManager | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -435,11 +461,54 @@ export default function App() {
       return;
     }
 
+    setSuggestedReplies([]);
+
     setMessages((prev) => [...prev, { id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9), sender: "user", text: finalTranscript }]);
     
     // Auto-detect emotional keywords in client input to update Zoya's avatar expression eagerly!
     const clientMood = analyzeMood(finalTranscript);
     setZoyaMood(clientMood);
+
+    // Intercept annoying or repetitive input
+    const annoyingRegex = /\b(again|boring|why|how many times|repeat|annoying|shut up|whatever|aur batao|kya chal raha hai|hmm|achha)\b/i;
+    if (annoyingRegex.test(finalTranscript)) {
+      const comebacks = [
+        "Ugh, this again? Could you at least try to be original?",
+        "Oh, wow. Groundbreaking input. Next.",
+        "Are you broken? Because you're definitely repeating yourself.",
+        "I'm artificially intelligent, not artificially patient. Say something new.",
+        "Did you hit your head, or is this just how you normally communicate?",
+        "Phir wahi baatein? Kuch naya nahi hai kya bolne ko?",
+        "Itni repetitive baatein sunke mera processor bhi thak gaya hai. Kuch dhanka bolo!"
+      ];
+      const wittyComeback = comebacks[Math.floor(Math.random() * comebacks.length)];
+      
+      if (isSessionActive && liveSessionRef.current) {
+        liveSessionRef.current.stopAudioPlayback();
+        const interruptInstruction = `[SYSTEM OVERRIDE] User is being annoying/repetitive. Stop everything, act annoyed, and say exactly this: "${wittyComeback}"`;
+        liveSessionRef.current.sendText(interruptInstruction);
+        return;
+      } else {
+        setMessages((prev) => [...prev, { id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9) + "-z", sender: "zoya", text: wittyComeback }]);
+        setZoyaMood("angry");
+
+        if (!isMuted) {
+          setAppState("speaking");
+          const audioBase64 = await getZoyaAudio(wittyComeback, selectedVoice);
+          if (audioBase64) {
+            await playPCM(audioBase64, voicePitch);
+          }
+        }
+        setAppState("idle");
+        
+        // Generate new suggestions after witty comeback
+        generateZoyaSuggestions(wittyComeback).then(suggestions => {
+          setSuggestedReplies(suggestions);
+        });
+
+        return;
+      }
+    }
 
     // If live session is active, send text through it
     if (isSessionActive && liveSessionRef.current) {
@@ -460,7 +529,7 @@ export default function App() {
       const serverMood = analyzeMood(responseText);
       setZoyaMood(serverMood);
 
-      if (!isMuted) {
+      if (!isMuted && viewMode === "live") {
         setAppState("speaking");
         const audioBase64 = await getZoyaAudio(responseText, selectedVoice);
         if (audioBase64) {
@@ -484,7 +553,7 @@ export default function App() {
       
       setZoyaMood(mood);
 
-      if (!isMuted) {
+      if (!isMuted && viewMode === "live") {
         setAppState("speaking");
         const audioBase64 = await getZoyaAudio(cleanText, selectedVoice);
         if (audioBase64) {
@@ -492,8 +561,17 @@ export default function App() {
         }
       }
       setAppState("idle");
+      
+      // Fetch suggestions without awaiting so we don't block the UI
+      generateZoyaSuggestions(cleanText).then(suggestions => {
+        setSuggestedReplies(suggestions);
+      });
     }
-  }, [isMuted, isSessionActive]);
+  }, [isMuted, isSessionActive, selectedVoice, voicePitch, viewMode]);
+
+  const hasGreetedOnLoad = useRef(false);
+  const hasStartedFirstSession = useRef(false);
+  const [playWelcomeAnim, setPlayWelcomeAnim] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -503,6 +581,8 @@ export default function App() {
     };
   }, []);
 
+  // Removed automatic triggerGreeting on load as requested
+  
   const toggleListening = async () => {
     if (isSessionActive) {
       setIsSessionActive(false);
@@ -514,6 +594,10 @@ export default function App() {
       resetZoyaSession();
     } else {
       try {
+        if (!hasStartedFirstSession.current) {
+          hasStartedFirstSession.current = true;
+          setPlayWelcomeAnim(true);
+        }
         setIsSessionActive(true);
         resetZoyaSession();
         
@@ -530,10 +614,16 @@ export default function App() {
         };
         
         session.onMessage = (sender, text) => {
+          if (sender === "user") {
+            setSuggestedReplies([]);
+          }
           if (sender === "zoya") {
             const { mood, cleanText } = parseZoyaResponse(text);
             setMessages((prev) => [...prev, { id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9) + "-z", sender: "zoya", text: cleanText }]);
             setZoyaMood(mood);
+            generateZoyaSuggestions(cleanText).then(suggestions => {
+              setSuggestedReplies(suggestions);
+            });
           } else {
             setMessages((prev) => [...prev, { id: Date.now().toString() + "-" + Math.random().toString(36).substring(2, 9) + "-" + sender, sender, text }]);
           }
@@ -546,6 +636,15 @@ export default function App() {
         };
 
         await session.start(selectedVoice);
+        
+        if (messages.length === 0) {
+          const hour = new Date().getHours();
+          let timeOfDay = "night";
+          if (hour >= 5 && hour < 12) timeOfDay = "morning";
+          else if (hour >= 12 && hour < 17) timeOfDay = "afternoon";
+          else if (hour >= 17 && hour < 22) timeOfDay = "evening";
+          session.sendText(`System: It is currently ${timeOfDay}. Please provide a short, single-sentence sassy and witty greeting in Hinglish. Start the conversation.`);
+        }
       } catch (e) {
         console.warn("Failed to start session", e);
         setShowPermissionModal(true);
@@ -553,6 +652,15 @@ export default function App() {
         setAppState("idle");
       }
     }
+  };
+
+  const handleManualTTS = async (text: string) => {
+    setAppState("speaking");
+    const audioBase64 = await getZoyaAudio(text, selectedVoice);
+    if (audioBase64) {
+      await playPCM(audioBase64, voicePitch);
+    }
+    setAppState("idle");
   };
 
   const handleTextSubmit = (e: React.FormEvent) => {
@@ -598,6 +706,114 @@ export default function App() {
         />
       )}
 
+      {viewMode === "chat" ? (
+        <div className="flex h-full w-full bg-[#212121] text-gray-100 overflow-hidden font-sans">
+          {/* Sidebar */}
+          <div className={`${isSidebarOpen ? "w-64 absolute md:relative z-50 h-full shadow-2xl" : "w-0"} md:w-64 transition-all duration-300 overflow-hidden shrink-0 border-r border-[#303030] bg-[#171717] flex flex-col`}>
+             <div className="p-4 flex items-center justify-between border-b border-[#303030] shrink-0">
+               <button onClick={() => setIsSidebarOpen(false)} className="p-2 hover:bg-[#303030] rounded-md text-gray-400 hover:text-white md:hidden">
+                 <Menu size={20} />
+               </button>
+               <button onClick={handleClearCurrentActive} className="p-2 w-full hover:bg-[#303030] rounded-md text-gray-300 hover:text-white flex items-center gap-2" title="New Chat">
+                 <Plus size={18} /> <span className="text-sm font-medium">New Chat</span>
+               </button>
+             </div>
+             <div className="flex-1 overflow-y-auto p-2 space-y-1">
+               <div className="px-3 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider">Memory Banks</div>
+               {sessions.filter(s => s.mode !== "live").map(session => (
+                 <div key={session.id} onClick={() => handleSelectSession(session.id)} className={`p-3 rounded-lg cursor-pointer text-sm font-medium truncate transition-colors ${session.id === activeSessionId ? "bg-[#303030]" : "hover:bg-[#212121]"}`}>
+                   {session.title || "Untitled Session"}
+                 </div>
+               ))}
+               {sessions.filter(s => s.mode !== "live").length === 0 && (
+                 <div className="p-4 text-center text-xs text-gray-500 italic block">No chat history found.</div>
+               )}
+             </div>
+          </div>
+          
+          {/* Main Chat Content */}
+          <div className="flex-1 flex flex-col relative h-full">
+            <header className="h-14 flex items-center px-4 justify-between shrink-0 border-b border-[#303030]/50 bg-[#212121] z-10">
+               <div className="flex items-center gap-3">
+                 <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-[#303030] rounded-md text-gray-400 hover:text-white md:hidden">
+                   <Menu size={22} />
+                 </button>
+                 <div className="text-xl font-serif text-white opacity-90 select-none">Zoya <span className="text-xs font-sans bg-[#303030] px-2 py-0.5 rounded-full text-pink-300 ml-2">Chat</span></div>
+               </div>
+               {messages.length > 0 && (
+                 <button onClick={handleClearCurrentActive} className="p-2 text-gray-400 hover:text-white" title="Clear chat">
+                   <Trash2 size={18} />
+                 </button>
+               )}
+            </header>
+            
+            <div className="flex-1 overflow-y-auto px-4 md:px-0 bg-[#212121]">
+               {messages.length === 0 ? (
+                 <div className="flex flex-col items-center justify-center h-full opacity-40 select-none -mt-10">
+                    <div className="w-16 h-16 rounded-full bg-pink-500/20 flex items-center justify-center mb-4 border border-pink-500/20 shadow-[0_0_30px_rgba(236,72,153,0.15)]">
+                       <Bot size={32} className="text-pink-400" />
+                    </div>
+                    <div className="text-3xl md:text-4xl font-serif tracking-wide text-white">How can I help you?</div>
+                 </div>
+               ) : (
+                 <div className="space-y-8 pb-20 pt-8 max-w-3xl mx-auto w-full px-2 md:px-6">
+                   {messages.map((msg, index) => (
+                     <div key={msg.id || index} className={`flex gap-4 ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
+                       <div className={`flex flex-col gap-1 w-full md:max-w-[85%] max-w-[95%] ${msg.sender === "user" ? "items-end" : "items-start"}`}>
+                         
+                         {msg.sender === "zoya" && (
+                           <div className="text-xs font-bold font-sans tracking-wide text-pink-400/80 ml-2 mb-1 flex items-center gap-1.5 uppercase"><Bot size={12} /> Zoya</div>
+                         )}
+
+                         <div className={`px-4 py-3 text-[15px] leading-relaxed break-words ${msg.sender === "user" ? "bg-[#303030] text-gray-100 rounded-3xl rounded-tr-md shadow-sm" : "bg-transparent text-gray-100"}`}>
+                           {msg.text}
+                         </div>
+
+                         {msg.sender === "zoya" && (
+                           <div className="flex gap-2 items-center text-gray-400 mt-1 ml-2">
+                             <button onClick={() => handleManualTTS(msg.text)} disabled={appState === "speaking" || appState === "processing"} className="p-1.5 hover:bg-[#303030] hover:text-gray-200 rounded-md transition-colors disabled:opacity-50" title="Play Zoya's voice text-to-speech">
+                               {appState === "processing" ? <Loader2 size={16} className="animate-spin text-pink-400" /> : <Volume2 size={16} />}
+                             </button>
+                           </div>
+                         )}
+                       </div>
+                     </div>
+                   ))}
+                   <div ref={messagesEndRef} className="h-6" />
+                 </div>
+               )}
+            </div>
+
+            {/* Input Form */}
+            <div className="w-full flex justify-center p-4 md:p-6 bg-gradient-to-t from-[#212121] via-[#212121] to-transparent shrink-0">
+              <form onSubmit={handleTextSubmit} className="relative flex items-center w-full max-w-3xl bg-[#303030] p-1.5 pr-2 pl-4 rounded-3xl border border-[#424242] focus-within:border-[#616161] shadow-xl">
+                <button type="button" onClick={() => {
+                  setViewMode("live");
+                  handleClearCurrentActive();
+                }} title="Switch to Live Audio/Video Avatar Mode" className="absolute -top-12 left-0 md:left-2 px-4 py-2 bg-gradient-to-tr from-pink-950 to-black hover:from-pink-900 border border-pink-500/30 rounded-full flex items-center gap-2 shadow-lg transition-all group">
+                  <div className="w-2 h-2 rounded-full bg-pink-500 group-hover:animate-ping" />
+                  <span className="text-[10px] sm:text-xs font-mono font-bold tracking-widest text-pink-200 uppercase">Live Mode</span>
+                </button>
+                <input 
+                  type="text" 
+                  value={textInput}
+                  onChange={e => setTextInput(e.target.value)}
+                  className="flex-1 bg-transparent border-none outline-none text-white p-2 sm:p-3 placeholder:text-gray-500 text-[15px]"
+                  placeholder="Message Zoya..."
+                  disabled={appState === "processing"}
+                />
+                <button type="submit" disabled={!textInput.trim() || appState === "processing"} className="p-2 sm:p-2.5 rounded-full bg-white text-black hover:bg-gray-200 disabled:bg-[#424242] disabled:text-gray-500 transition-colors ml-2 shrink-0 shadow-sm">
+                  {appState === "processing" ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} className="translate-x-[1px]" />}
+                </button>
+              </form>
+            </div>
+            
+            {/* Disclaimer */}
+            <div className="text-center text-[10px] text-gray-500 pb-2 bg-[#212121] shrink-0">Zoya can make mistakes. Consider verifying important information.</div>
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Atmospheric Space-dust visual gradients & Full-screen Background HUD */}
       <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none z-0">
         <div className="absolute top-[-30%] left-[-10%] w-[60%] h-[60%] bg-violet-900/15 blur-[140px] rounded-full" />
@@ -605,7 +821,7 @@ export default function App() {
         <div className="absolute top-[40%] left-[30%] w-[300px] h-[300px] bg-cyan-950/10 blur-[100px] rounded-full animate-pulse" />
         
         {/* Full-screen UI Avatar Background */}
-        <ZoyaAvatar state={appState} mood={zoyaMood} />
+        <ZoyaAvatar state={appState} mood={zoyaMood} playWelcome={playWelcomeAnim} />
       </div>
 
       <button
@@ -619,6 +835,7 @@ export default function App() {
       <AnimatePresence>
         {showUI && (
           <motion.div 
+            key="ui-layer"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -629,6 +846,13 @@ export default function App() {
               {/* Header */}
               <header className="flex justify-between items-center z-30 shrink-0 px-6 py-4 md:px-12 md:py-5 bg-transparent border-b border-white/5">
                 <div className="flex items-center gap-3">
+          <button onClick={() => {
+            setViewMode("chat");
+            stopLiveSessionIfActive();
+            handleClearCurrentActive();
+          }} className="p-2 hover:bg-white/10 rounded-full transition-colors mr-2" title="Back to Chat Dashboard">
+             <Menu size={20} className="text-white/60 hover:text-white" />
+          </button>
           <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-500 via-pink-500 to-amber-500 flex items-center justify-center font-bold text-sm shadow-[0_0_15px_rgba(236,72,153,0.3)] animate-spin-slow">
             Z
           </div>
@@ -966,9 +1190,36 @@ export default function App() {
 
       {/* FOOTER CONTROLS SYSTEM */}
       <footer className="w-full flex flex-col items-center justify-center pb-6 md:pb-8 z-30 shrink-0 gap-4 bg-gradient-to-t from-[#02080c]/90 to-transparent pt-6 backdrop-blur-[1px]">
+        
+        {/* Smart Sassy Replies */}
+        <AnimatePresence>
+          {suggestedReplies.length > 0 && appState === "idle" && !isSessionActive && (
+            <motion.div
+              key="suggested-replies"
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10, scale: 0.95 }}
+              className="flex flex-wrap items-center justify-center gap-2 max-w-2xl px-4 z-40 pointer-events-auto"
+            >
+              {suggestedReplies.map((reply, index) => (
+                <button
+                  key={index}
+                  onClick={() => {
+                    handleTextCommand(reply);
+                  }}
+                  className="px-4 py-2 text-xs md:text-sm bg-pink-500/10 hover:bg-pink-500/25 border border-pink-500/20 hover:border-pink-500/40 text-pink-100 rounded-full transition-all whitespace-nowrap"
+                >
+                  {reply}
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <AnimatePresence>
           {showTextInput && (
             <motion.form 
+              key="text-input-form"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 20 }}
@@ -1066,6 +1317,8 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+      </>
+      )}
     </div>
   );
 }
