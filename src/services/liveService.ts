@@ -63,7 +63,16 @@ export class LiveSessionManager {
   public onCommand: (url: string) => void = () => {};
 
   constructor() {
-    this.ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const baseUrl = typeof window !== "undefined" 
+      ? `${window.location.protocol}//${window.location.host}/api/gemini`
+      : undefined;
+
+    this.ai = new GoogleGenAI({ 
+      apiKey: "dummy-key-to-satisfy-sdk", // Replaced by proxy server
+      httpOptions: {
+        baseUrl: baseUrl,
+      }
+    });
   }
 
   async start(voiceName: string = "Kore") {

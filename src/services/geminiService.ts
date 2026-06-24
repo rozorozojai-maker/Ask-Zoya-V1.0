@@ -42,13 +42,14 @@ let chatSession: any = null;
 
 function getAiClient(): GoogleGenAI {
   if (!aiInstance) {
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) {
-      throw new Error("GEMINI_API_KEY environment variable is required");
-    }
+    const baseUrl = typeof window !== "undefined" 
+      ? `${window.location.protocol}//${window.location.host}/api/gemini`
+      : undefined;
+
     aiInstance = new GoogleGenAI({
-      apiKey: key,
+      apiKey: "dummy-key-to-satisfy-sdk", // Replaced by proxy server
       httpOptions: {
+        baseUrl: baseUrl,
         headers: {
           "User-Agent": "aistudio-build",
         },
@@ -136,7 +137,7 @@ Length Constraint: Max 2-3 sentences per turn. Do not speak long, boring respons
       }
 
       chatSession = ai.chats.create({
-        model: "gemini-3.1-flash-lite-preview",
+        model: "gemini-2.5-flash",
         config: {
           systemInstruction: dynamicSystemInstruction,
         },
@@ -187,7 +188,7 @@ export async function generateZoyaSuggestions(lastZoyaText: string): Promise<str
   try {
     const ai = getAiClient();
     const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-lite-preview",
+      model: "gemini-2.5-flash",
       contents: [{
         role: "user",
         parts: [{ text: `The AI named Zoya just said: "${lastZoyaText}". Generate exactly 3 short, witty, casual (maybe slightly roasty or sarcastic) response options for the user to reply back to Zoya. Max 5 words each. Return as a JSON array of strings e.g. ["Option 1", "Option 2", "Option 3"]` }]
@@ -224,7 +225,7 @@ export async function generateSessionSummary(messages: ChatMessage[]): Promise<s
     const chatText = messages.slice(0, 6).map(m => `${m.sender}: ${m.text}`).join("\n");
     
     const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-lite-preview",
+      model: "gemini-2.5-flash",
       contents: [{
         role: "user",
         parts: [{ text: `Generate a very short, one-line punchy title (max 4-5 words) summarizing this chat session. Do not include quotes in the reply.\n\nChat:\n${chatText}` }]
@@ -250,7 +251,7 @@ export async function getZoyaAudio(text: string, voiceName: string = "Kore"): Pr
 
     const ai = getAiClient();
     const response = await ai.models.generateContent({
-      model: "gemini-3.1-flash-tts-preview",
+      model: "gemini-2.5-flash",
       contents: [{ parts: [{ text: `Please read this exact text aloud, matching its emotional tone and without adding any commentary or replying to it. Text to read: ${cleanedText}` }] }],
       config: {
         responseModalities: [Modality.AUDIO],
